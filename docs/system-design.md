@@ -1,6 +1,6 @@
 # HisabAI: Prototype System Design
 
-This document describes how to build the hackathon prototype of HisabAI. It is written to be read by an AI coding agent as well as by people. Read `context.md` (repo root) for the business rules, seed data and text copy. Read `prompt.md` for the build instructions and the UI design system.
+This document describes how to build the hackathon prototype of HisabAI. It is written to be read by an AI coding agent as well as by people. Read `docs/context.md` for the business rules, seed data and text copy. Read `docs/prompt.md` for the build instructions and the UI design system.
 
 Facts about Sarvam APIs in this file were checked against docs.sarvam.ai on 18 December 2026. Model ids change often, so every model id is a config value, not a constant in code.
 
@@ -60,7 +60,7 @@ Key ideas:
 - **One Python process** serves the HTML pages, the JSON API, the WhatsApp webhook and a Server-Sent Events stream. Run uvicorn with one worker so the in-memory event bus works.
 - **The demo stage** (`/`) shows three panels side by side: Soundbox (left), merchant phone (center), customer phone (right). The two phones are iframes of real mobile pages, so `/app` can also be opened on a real phone.
 - **AI never does arithmetic.** Balances, totals, cash gap and loan size are computed in Python from the database. The AI only reads (handwriting, voice, replies) and understands intent. Spoken replies are built from database values.
-- **The presenter drives everything by hand.** Voice comes from the real microphone, photos come from the real camera, and every step starts with a tap or a spoken command. Nothing plays, sends or runs on a timer by itself during the demo.
+- **The presenter drives everything by hand.** Voice comes from the real microphone, photos come from the real camera, and every step starts with a tap or a spoken command. Nothing sends or runs on a timer by itself during the demo. The only audio that plays automatically is the voice reply to the shopkeeper's own voice turn and the Soundbox line when a payment arrives.
 - **Every AI call has a fallback.** If the Sarvam key is missing, the network fails or `DEMO_MODE=true`, the app uses recorded fixture results, so the demo cannot get stuck. Real calls are the default.
 
 ---
@@ -182,8 +182,9 @@ SARVAM_STT_MODE=transcribe
 SARVAM_TTS_MODEL=bulbul:v3
 SARVAM_TTS_SPEAKER=shubh
 SARVAM_LLM_FAST=sarvam-105b-conversations   # voice turns, reasoning off, low latency
-SARVAM_LLM_SMART=sarvam-105b                # structuring OCR text and bills
+SARVAM_LLM_SMART=sarvam-105b                # optional, for hard extraction cases only
 SARVAM_DOC_LANGUAGE=hi-IN
+SCAN_TIMEOUT_SECONDS=15             # max wait for a photo scan before using the fixture
 
 # WhatsApp Cloud API (optional; if empty, the simulated customer phone is used)
 WHATSAPP_TOKEN=
@@ -261,13 +262,13 @@ sequenceDiagram
   participant API as FastAPI
   participant V as vision.py
   participant S as Sarvam Document AI
-  participant L as Sarvam chat (SMART)
+  participant L as Sarvam chat (FAST)
   M->>API: POST /api/scan/khata (image)
   API->>API: fix rotation, resize to max 2000px, sha256
   API-->>M: scan_id (status PROCESSING)
   API->>V: background task
   V->>S: doc_ai.parse(file, language, output_format="md", content_type="handwritten")
-  loop until done (poll every 1.5 s, timeout 90 s)
+  loop until done (poll every 1.5 s, timeout SCAN_TIMEOUT_SECONDS = 15 s)
     V->>S: doc_ai.get_status(job_id)
   end
   V->>S: doc_ai.get_results(job_id)
@@ -280,6 +281,8 @@ sequenceDiagram
 
 Rules:
 
+- Keep the stage wait short: structure the OCR text with the FAST model (reasoning off). Also try `client.doc_ai.extract` with the rows schema in one step, and keep it if it is faster and as accurate.
+- If the scan has not finished within `SCAN_TIMEOUT_SECONDS` (15 s), use the fixture for the sample page and show the "Fixtures" badge. So the presenter should photograph the sample page from `docs/context.md` section 5.1.
 - If the same image hash was scanned before, reuse the stored result (instant re-demo).
 - A row goes to review (highlighted yellow, plus a `ReviewTask`) if any of these is true: confidence < 0.8, amount > ₹10,000, no amount found, or the name matches two existing customers.
 - Name matching to existing customers: rapidfuzz `token_set_ratio` on `name_latin` and `aliases`, threshold 85. Between 60 and 85, ask the shopkeeper (`NAME_PICK`). Below 60, propose a new customer.
@@ -315,6 +318,7 @@ Intent handling:
 | `ADD_UDHAAR` | Create `PendingAction`. Read back: "Ramesh doodh wala, ₹300 udhaar. Sahi hai?" Show action card with Haan / Nahi. |
 | `RECORD_PAYMENT` | Same as above with kind PAYMENT ("Ramesh ne ₹500 diye"). |
 | `SEND_REMINDER` | Customer from slot, else `last_customer_id`. Check rules (section 7.5). Read back: "Ramesh doodh wala ko ₹1,200 ka reminder bhej du?" On "haan", send now. |
+| `PREPARE_BATCH` | Same as tapping "Prepare tonight's reminders". Speak the batch card: "Aaj 6 logon ko reminder, total ₹4,850. Bhej du?" A following CONFIRM (with optional `exclude_customer_names`) approves it. |
 | `ASK_SUMMARY` | `TOTAL_UDHAAR`, `TODAY_COLLECTION`, `TOP_DEBTORS`, `SUPPLIER_DUES`. All numbers from DB. |
 | `CONFIRM` / `CANCEL` | Execute or cancel the latest `WAITING` pending action (expires after 2 minutes). |
 | `UNKNOWN` | "Maaf kijiye, samajh nahi aaya. Aise boliye: Ramesh ka kitna udhaar hai?" |
@@ -325,7 +329,7 @@ Customer resolution: match the spoken name against `display_name`, `name_latin`,
 
 All business logic uses one clock function `now_ist()` that returns `FAKE_NOW` when it is set.
 
-Reply text is built from templates (see `context.md`, "Voice replies") for `hi-IN` and `en-IN`. For `ta-IN`, ask the FAST model to write the reply from a facts object, then check that every number in the facts appears unchanged in the output. If the check fails, fall back to the English template.
+Reply text is built from templates (see `docs/context.md`, "Voice replies") for `hi-IN` and `en-IN`. For `ta-IN`, ask the FAST model to write the reply from a facts object, then check that every number in the facts appears unchanged in the output. If the check fails, fall back to the English template.
 
 Never play balances on the Soundbox. Voice replies play only in the merchant app.
 
@@ -363,7 +367,7 @@ The rule is "ask once, then remember". A UPI name is matched automatically only 
 
 **Single reminder by voice or tap:** skips the 7-day rule but warns: "2 din pehle reminder gaya tha. Phir bhi bhejun?" Opt-in is still required. If it is quiet hours (21:00 to 09:00), offer to schedule for 09:00.
 
-**Sending:** if WhatsApp is configured, send through the Cloud API (section 9). If not, write a `CustomerMessage` (OUT) and push it to the simulated customer phone over SSE. Message text comes from the templates in `context.md`, in the customer's language, with the shop name, amount, pay link and the STOP line. An optional LLM polish step must keep amount, link, shop name and STOP line unchanged (validate, else use the plain template).
+**Sending:** if WhatsApp is configured, send through the Cloud API (section 9). If not, write a `CustomerMessage` (OUT) and push it to the simulated customer phone over SSE. Message text comes from the templates in `docs/context.md`, in the customer's language, with the shop name, amount, pay link and the STOP line. An optional LLM polish step must keep amount, link, shop name and STOP line unchanged (validate, else use the plain template).
 
 ### 7.6 Customer replies
 
@@ -371,7 +375,7 @@ Source: WhatsApp webhook, or the reply box in the simulated customer phone. Clas
 
 | Intent | Action |
 |---|---|
-| `PROMISE_TO_PAY` | Save `promise_date` (must be today to today + 60 days). Tell the shopkeeper: "Ramesh: Monday ko dunga (22 Dec)". |
+| `PROMISE_TO_PAY` | Save `promise_date` (must be today to today + 60 days). Tell the shopkeeper: "Ramesh: Monday ({date}) ko denge". |
 | `ALREADY_PAID` | Pause reminders, create `REPLY_DISPUTE` review task: "Ramesh keh rahe hain unhone de diya. Check karein?" |
 | `DISPUTE` | Same as above. |
 | `STOP` | Set `stopped=true`, `whatsapp_opt_in=false`. Confirm to the customer once. |
@@ -409,7 +413,7 @@ Show a readiness score from 0 to 100 (25 points per checklist item, partial cred
 
 ### 7.8 Soundbox panel
 
-A device-style card on the stage. It listens for `soundbox.say` events, shows the amount on its small screen and plays the TTS audio. Lines: "₹300 mila" or "₹300 mila, khata update ho gaya". It never says a name with a balance.
+A device-style card on the stage. It listens for `soundbox.say` events, shows the amount on its small screen and plays the TTS audio. Browsers block autoplay until a user gesture, so the stage shows a one-time "Start demo" button, and the iframes use `allow="microphone; camera; autoplay"`. Lines: "₹300 mila" or "₹300 mila, khata update ho gaya". It never says a name with a balance.
 
 ---
 
@@ -423,7 +427,7 @@ All Sarvam calls live in `services/sarvam_client.py`. Each public function has a
 - REST base URL `https://api.sarvam.ai`, header `api-subscription-key: <key>`.
 - **Speech to text:** `client.speech_to_text.transcribe(file=..., model="saaras:v4", mode="transcribe", language_code=...)`. `language_code` is a BCP-47 code such as `hi-IN`, `ta-IN`, `en-IN`, or `unknown` for auto-detect. Accepts WebM, WAV, MP3, OGG, MP4 and more. **Max 30 seconds per call**, so the recorder stops at 25 seconds. Response has `transcript` and `language_code`. Other modes: `translate`, `verbatim`, `translit`, `codemix`.
 - **Text to speech:** `client.text_to_speech.convert(text=..., language_code="hi-IN", model="bulbul:v3", speaker="shubh")`. Max 2,500 characters. Response has `audios`, a list of base64 strings (WAV by default). Join and decode them. Supported languages: bn, en, gu, hi, kn, ml, mr, od, pa, ta, te (all `-IN`). `bulbul:v4-flash` is newer and cheaper but uses different speaker names (format `<name>_<lang>_<style>`), so keep model and speaker in config. Set `enable_preprocessing=True` so numbers and ₹ are read naturally.
-- **Chat:** `client.chat.completions_v2(model=..., messages=[...], response_format={"type": "json_schema", "json_schema": {...}}, max_tokens=...)`. REST: `POST /v2/chat/completions` (OpenAI-compatible). Models: `sarvam-105b` (hybrid reasoning) and `sarvam-105b-conversations` (reasoning off, faster). Sarvam-M and Sarvam-30B are deprecated. Always set `max_tokens`. These models are text only.
+- **Chat:** `client.chat.completions_v2(model=..., messages=[...], response_format={"type": "json_schema", "json_schema": {...}}, max_tokens=...)`. REST: `POST /v2/chat/completions` (OpenAI-compatible). Models: `sarvam-105b` (hybrid reasoning) and `sarvam-105b-conversations` (reasoning off, faster). Sarvam-M and Sarvam-30B are deprecated. Always set `max_tokens`. These models are text only. If `completions_v2` rejects these model ids or `json_schema`, call `client.chat.completions(...)` (v1, `POST /v1/chat/completions`, which serves both ids) with the same messages; if `json_schema` is not accepted there, use `{"type": "json_object"}` and validate with Pydantic. Run one real call of each API before the demo.
 - **Document AI (Sarvam Vision):** async jobs only. `client.doc_ai.parse(file=[(filename, fileobj, mime)], language="hi-IN", output_format="md", content_type="handwritten")` returns a `job_id`. Poll `client.doc_ai.get_status(job_id=...)` until `completed` (or `partially_completed`, `failed`, `rejected`), then `client.doc_ai.get_results(...)`. Use `output_format="md"`, not `"markdown"`. Do not pass `model="sarvam-vision"` (the parse default `sarvam-vision-v1` is correct). Accepts JPG, PNG, PDF. Max 20 pages per parse request. On REST, Document AI accepts only the `api-subscription-key` header (no Bearer). `client.doc_ai.extract(file=..., schema=json.dumps(schema))` can return JSON directly; try it as an alternative to "parse + LLM" and keep whichever is more accurate on real pages.
 - Errors: 402 means credits are used up (retrying will not help), 429 means rate limited (respect `Retry-After`).
 - New accounts get ₹100 of free credits. Cache TTS audio by hash of (text, language, speaker) in `static/audio/cache/` to save credits during rehearsals.
@@ -436,7 +440,7 @@ The SDK may change. Before coding, check the installed version (`pip show sarvam
 {
   "type": "object",
   "properties": {
-    "intent": {"type": "string", "enum": ["ADD_UDHAAR", "RECORD_PAYMENT", "ASK_BALANCE", "SEND_REMINDER", "ASK_SUMMARY", "CONFIRM", "CANCEL", "UNKNOWN"]},
+    "intent": {"type": "string", "enum": ["ADD_UDHAAR", "RECORD_PAYMENT", "ASK_BALANCE", "SEND_REMINDER", "PREPARE_BATCH", "ASK_SUMMARY", "CONFIRM", "CANCEL", "UNKNOWN"]},
     "customer_name": {"type": ["string", "null"]},
     "amount": {"type": ["integer", "null"]},
     "summary_type": {"type": ["string", "null"], "enum": ["TOTAL_UDHAAR", "TODAY_COLLECTION", "TOP_DEBTORS", "SUPPLIER_DUES", null]},
@@ -447,11 +451,11 @@ The SDK may change. Before coding, check the installed version (`pip show sarvam
 }
 ```
 
-System prompt outline: you turn a shopkeeper's words (Hindi, Hinglish, Tamil or English) into one intent. Numbers may be spoken as words ("teen sau" = 300, "dedh hazaar" = 1500). "haan", "ha", "sahi hai", "bhej do", "aamaam" mean CONFIRM. "nahi", "mat", "cancel", "illa" mean CANCEL. Never invent a customer name. Include the list of existing customer display names and the last customer mentioned. Few-shot examples are in `context.md`.
+System prompt outline: you turn a shopkeeper's words (Hindi, Hinglish, Tamil or English) into one intent. Numbers may be spoken as words ("teen sau" = 300, "dedh hazaar" = 1500). "haan", "ha", "sahi hai", "bhej do", "aamaam" mean CONFIRM. "nahi", "mat", "cancel", "illa" mean CANCEL. Never invent a customer name. Include the list of existing customer display names and the last customer mentioned. Few-shot examples are in `docs/context.md`.
 
 Validate the output: amount must be 1 to 1,00,000. If the LLM fails or times out (6 s), use a simple keyword fallback for CONFIRM and CANCEL.
 
-### 8.2 Khata rows schema (SMART model)
+### 8.2 Khata rows schema (FAST model by default)
 
 ```json
 {
@@ -479,7 +483,7 @@ Validate the output: amount must be 1 to 1,00,000. If the LLM fails or times out
 
 Prompt notes: khata pages mix Hindi and English, use nicknames ("Pappu", "doodh wala", "2nd floor"), write "jama" or "mila" for money received and "baaki", "udhaar" or just a number for credit given. Return what is written, do not correct names. If `page_total` is written and does not equal the sum of rows, mark low confidence on all rows.
 
-### 8.3 Supplier bill schema (SMART model)
+### 8.3 Supplier bill schema (FAST model by default)
 
 Fields: `supplier_name`, `supplier_gstin` (nullable), `bill_number` (nullable), `bill_date` (nullable), `total_amount` (integer), `due_date` (nullable), `items` (optional list of `{name, qty, amount}`), `confidence`.
 
@@ -594,7 +598,7 @@ Implementation: `events.py` keeps a list of `asyncio.Queue`s. `publish(type, dat
 - Balance math with mixed UDHAAR, PAYMENT, ADJUST and NEEDS_REVIEW rows.
 - Matching: "R KUMAR" ₹500 against "Ramesh doodh wala" (upi_names empty) gives a review task; after confirming, the same payment auto-matches.
 - Reminder selection: opt-in, 7-day rule, promise date, quiet hours, STOP.
-- Reply parsing: with today fixed to Thursday 18 Dec 2026, "Monday ko dunga" gives 2026-12-22 (use a stub LLM in tests).
+- Reply parsing: with today fixed to Friday 18 Dec 2026, "Monday ko dunga" gives 2026-12-21 (use a stub LLM in tests).
 - Loan readiness: the seeded merchant is loan-ready with the expected suggested amount.
 
 ---
@@ -602,7 +606,7 @@ Implementation: `events.py` keeps a list of `asyncio.Queue`s. `publish(type, dat
 ## 15. Known limits
 
 - Handwriting accuracy depends on the photo. Always keep the confirm step.
-- Document AI is asynchronous and can take several seconds. Show progress and cache by image hash.
+- Document AI is asynchronous and can take several seconds. Show progress, cache by image hash, and on stage wait at most 15 s before using the fixture.
 - The sync speech API takes at most 30 seconds of audio.
 - WhatsApp free text needs an open 24-hour window, otherwise an approved template is required.
 - Sarvam's docs do not state where API data is processed. For production, payment data must stay in India (RBI), so this needs confirmation or self-hosting of the open-weight models.

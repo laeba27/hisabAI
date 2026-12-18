@@ -284,11 +284,11 @@ Everything is done live by hand: we speak into the mic and click real photos. No
 2. **Money picture (10 s):** the home screen shows "₹23,400 stuck with 41 customers. ₹31,000 due to suppliers, ₹12,400 by Friday."
 3. **Photo (30 s):** tap "Click photo" and photograph today's notebook page. The table appears. The "Arif 150" row is yellow because the writing is unclear. Fix it and confirm.
 4. **Voice entry (25 s):** tap the mic and say "Ramesh ko 300 aur likh do." The app asks "Ramesh doodh wala ya Ramesh Sharma?" Tap doodh wala. It reads back "Ramesh doodh wala, ₹300 udhaar. Sahi hai?" Say "haan".
-5. **Ask and remind (25 s):** "Ramesh ka kitna udhaar hai?" The app answers by voice: "₹1,500 baaki hai, 15 din se." Say "Reminder bhej do." It asks "Ramesh doodh wala ko ₹1,500 ka reminder bhej du?" Say "haan". A real phone in the room buzzes with the WhatsApp reminder and a payment link.
+5. **Ask and remind (25 s):** "Ramesh ka kitna udhaar hai?" The app answers by voice: "₹1,500 baaki hai, 15 din se." Say "Reminder bhej do." It asks "Ramesh doodh wala ko ₹1,500 ka reminder bhej du?" Say "haan". A real phone in the room (or the on-screen customer phone) buzzes with the WhatsApp reminder and a payment link.
 6. **Payment (20 s):** on that phone, open the link and pay ₹1,000 of the ₹1,500 (demo). The Soundbox says "₹1,000 mila, khata update ho gaya". Ramesh now owes ₹500.
 7. **Ask, don't guess (15 s):** from the demo controls, send a QR payment "R KUMAR ₹500". The app asks "₹500 R KUMAR se aaya. Kya ye Ramesh doodh wala hai?" Tap yes. The balance turns zero, and next time "R KUMAR" is matched without asking.
 8. **Evening batch (20 s):** tap "Prepare tonight's reminders". The card says "5 logon ko reminder. Bhej du?" Say "haan, sab bhej do".
-9. **Reply (15 s):** in Sunita aunty's chat, type "Monday ko dunga". The app shows "Sunita aunty: Monday (22 Dec) ko dengi. Reminders tab tak band."
+9. **Reply (15 s):** in Sunita aunty's chat, type "Monday ko dunga". The app shows "Sunita aunty: Monday ({date}) ko dengi. Reminders tab tak band."
 10. **Bill and loan (25 s):** click a photo of a supplier bill. "Gupta Namkeen, ₹4,250, 15 din mein." Open the loan card: cash gap, a ₹50,000 working capital offer from a partner lender (demo). "The lender decides. We only used Paytm-verified data."
 11. **Close (10 s):** "Shopkeepers will not type. So we let them talk. Paytm turns the notebook into collected cash and a loan-ready shop."
 
